@@ -71,8 +71,8 @@ best_product_per_day = (
 print("days:", best_product_per_day.count())
 display(best_product_per_day)
 
-daily.write.mode("overwrite").saveAsTable(f"{T}.daily_product_summary")
-best_product_per_day.write.mode("overwrite").saveAsTable(f"{T}.best_product_per_day")
+daily.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.daily_product_summary")
+best_product_per_day.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.best_product_per_day")
 
 # COMMAND ----------
 
@@ -96,7 +96,7 @@ by_segment = (
     customer_orders.groupBy("segment", "week")
     .agg(F.sum("line_total").alias("spend"), F.countDistinct("customer_id").alias("customers"))
 )
-by_segment.write.mode("overwrite").saveAsTable(f"{T}.customer_spend_by_segment")
+by_segment.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.customer_spend_by_segment")
 
 # COMMAND ----------
 
@@ -105,7 +105,7 @@ by_region = (
     .groupBy("region")
     .agg(F.avg("line_total").alias("avg_recent_order"), F.count("*").alias("recent_orders"))
 )
-by_region.write.mode("overwrite").saveAsTable(f"{T}.customer_recent_by_region")
+by_region.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.customer_recent_by_region")
 
 # COMMAND ----------
 
@@ -115,7 +115,7 @@ top_customers = (
     .orderBy(F.desc("lifetime_spend"))
     .limit(1000)
 )
-top_customers.write.mode("overwrite").saveAsTable(f"{T}.top_customers")
+top_customers.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.top_customers")
 
 # COMMAND ----------
 
@@ -123,7 +123,7 @@ weekly_trend = (
     customer_orders.groupBy("week", "region", "segment")
     .agg(F.sum("line_total").alias("spend"), F.sum(F.col("is_recent").cast("int")).alias("recent_orders"))
 )
-weekly_trend.write.mode("overwrite").saveAsTable(f"{T}.customer_weekly_trend")
+weekly_trend.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.customer_weekly_trend")
 
 # COMMAND ----------
 
@@ -161,7 +161,7 @@ scored = (
     .withColumn("risk_score", risk_score_udf("amount", "qty", "country"))
     .withColumn("risk_band", risk_band_udf("risk_score"))
 )
-scored.write.mode("overwrite").saveAsTable(f"{T}.scored_orders")
+scored.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.scored_orders")
 
 # COMMAND ----------
 
@@ -176,7 +176,7 @@ for row in scored.filter(F.col("risk_band") == "HIGH").limit(100000).collect():
     review_rows.append((row["id"], row["product_id"], category, row["amount"], discount))
 
 review = spark.createDataFrame(review_rows, "order_id long, product_id int, category string, amount double, discount double")
-review.write.mode("overwrite").saveAsTable(f"{T}.high_risk_review")
+review.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.high_risk_review")
 
 # COMMAND ----------
 
@@ -186,7 +186,7 @@ for d in [r["order_date"] for r in clean.select("order_date").distinct().orderBy
     daily_high.append((d, n))
 
 daily_high_df = spark.createDataFrame(daily_high, "order_date date, high_risk_orders long")
-daily_high_df.write.mode("overwrite").saveAsTable(f"{T}.daily_high_risk")
+daily_high_df.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.daily_high_risk")
 
 # COMMAND ----------
 

@@ -9,7 +9,7 @@
 dbutils.widgets.text("catalog", "governance")
 dbutils.widgets.text("schema", "code_insights_test")
 dbutils.widgets.text("order_rows", "6000000")
-dbutils.widgets.text("sales_rows", "15000000")
+dbutils.widgets.text("sales_rows", "30000000")
 dbutils.widgets.text("days", "30")
 
 CATALOG = dbutils.widgets.get("catalog").strip()
