@@ -15,8 +15,10 @@ if not CATALOG or not SCHEMA:
 
 spark.sql(f"USE CATALOG `{CATALOG}`")
 spark.sql(f"USE SCHEMA `{SCHEMA}`")
-spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")
-spark.conf.set("spark.databricks.adaptive.autoBroadcastJoinThreshold", "-1")
+# Arvix: Broadcast joins disabled for the whole session
+# (removed the overrides that set spark.sql.autoBroadcastJoinThreshold and
+#  spark.databricks.adaptive.autoBroadcastJoinThreshold to -1; defaults let the
+#  small stores/products/calendar tables be broadcast instead of sort-merge joined)
 
 # COMMAND ----------
 
