@@ -26,8 +26,8 @@ orders = spark.table(f"{T}.orders")
 customers = spark.table(f"{T}.customers")
 products = spark.table(f"{T}.products")
 
-print("orders:", orders.count())
-display(orders)
+# Arvix: Remove exploratory count() and display() calls
+# (debug: print("orders:", orders.count()); display(orders))
 
 # COMMAND ----------
 
@@ -44,8 +44,8 @@ clean = (
     .withColumn("line_total", F.col("amount") * F.col("qty"))
 )
 
-print("after cleaning:", clean.count())
-display(clean)
+# Arvix: Remove exploratory count() and display() calls
+# (debug: print("after cleaning:", clean.count()); display(clean))
 
 # COMMAND ----------
 
@@ -58,20 +58,20 @@ daily = (
     )
 )
 
-print("daily rows:", daily.count())
-display(daily.orderBy(F.desc("revenue")))
+# Arvix: Remove exploratory count() and display() calls
+# (debug: print("daily rows:", daily.count()); display(daily.orderBy(F.desc("revenue"))))
 
 # COMMAND ----------
 
+# Arvix: Remove exploratory count() and display() calls
+# Arvix: Derive best_product_per_day from the written daily summary instead of recomputing it
+daily.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.daily_product_summary")
+
 best_product_per_day = (
-    daily.groupBy("order_date")
+    spark.table(f"{T}.daily_product_summary").groupBy("order_date")
     .agg(F.max_by("product_id", "revenue").alias("top_product"), F.max("revenue").alias("top_revenue"))
 )
 
-print("days:", best_product_per_day.count())
-display(best_product_per_day)
-
-daily.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.daily_product_summary")
 best_product_per_day.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.best_product_per_day")
 
 # COMMAND ----------
@@ -83,12 +83,13 @@ best_product_per_day.write.mode("overwrite").option("overwriteSchema", "true").s
 
 w = Window.partitionBy("customer_id").orderBy(F.col("order_ts").desc())
 
+# Arvix: Cache customer_orders reused by four writes
 customer_orders = (
     clean.join(customers, "customer_id")
     .withColumn("order_rank", F.row_number().over(w))
     .withColumn("is_recent", F.col("order_rank") <= 5)
     .withColumn("week", F.date_trunc("week", "order_ts"))
-)
+).cache()
 
 # COMMAND ----------
 
@@ -124,6 +125,8 @@ weekly_trend = (
     .agg(F.sum("line_total").alias("spend"), F.sum(F.col("is_recent").cast("int")).alias("recent_orders"))
 )
 weekly_trend.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.customer_weekly_trend")
+# Arvix: Cache customer_orders reused by four writes
+customer_orders.unpersist()
 
 # COMMAND ----------
 
@@ -153,48 +156,81 @@ def risk_band(score):
     return "LOW"
 
 
-risk_score_udf = F.udf(risk_score, DoubleType())
-risk_band_udf = F.udf(risk_band, StringType())
+# Arvix: Replace Python UDFs with built-in column expressions
+# (same logic as risk_score / risk_band above, evaluated natively in the JVM)
+risk_score_col = F.round(
+    F.when(F.col("amount") > 800, F.lit(0.5)).when(F.col("amount") > 400, F.lit(0.2)).otherwise(F.lit(0.0))
+    + F.when(F.col("qty") > 15, F.lit(0.3)).otherwise(F.lit(0.0))
+    + F.when(F.col("country").isin("IN", "DE"), F.lit(0.1)).otherwise(F.lit(0.0)),
+    2,
+).cast(DoubleType())
+risk_band_col = (
+    F.when(F.col("risk_score") >= 0.7, F.lit("HIGH"))
+    .when(F.col("risk_score") >= 0.3, F.lit("MEDIUM"))
+    .otherwise(F.lit("LOW"))
+)
 
 scored = (
     clean.limit(SCORE_ROWS)
-    .withColumn("risk_score", risk_score_udf("amount", "qty", "country"))
-    .withColumn("risk_band", risk_band_udf("risk_score"))
+    .withColumn("risk_score", risk_score_col)
+    .withColumn("risk_band", risk_band_col)
 )
 scored.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.scored_orders")
+# Arvix: Reuse the written scored_orders table instead of recomputing scored
+scored = spark.table(f"{T}.scored_orders")
 
 # COMMAND ----------
 
-price_lookup = {}
-for row in products.collect():
-    price_lookup[row["product_id"]] = (row["list_price"], row["category"])
+# Arvix: Replace driver-side collect loops with a broadcast join
+# (product lookup: one row per product_id, as the former dict lookup kept one entry per key)
+price_lookup = products.select("product_id", "list_price", "category").dropDuplicates(["product_id"])
 
-review_rows = []
-for row in scored.filter(F.col("risk_band") == "HIGH").limit(100000).collect():
-    list_price, category = price_lookup.get(row["product_id"], (None, None))
-    discount = None if not list_price else round(1 - row["amount"] / (list_price * row["qty"]), 4)
-    review_rows.append((row["id"], row["product_id"], category, row["amount"], discount))
-
-review = spark.createDataFrame(review_rows, "order_id long, product_id int, category string, amount double, discount double")
+review = (
+    scored.filter(F.col("risk_band") == "HIGH").limit(100000)
+    .select("id", "product_id", "amount", "qty")
+    .join(F.broadcast(price_lookup), "product_id", "left")
+    .select(
+        F.col("id").cast("long").alias("order_id"),
+        F.col("product_id").cast("int").alias("product_id"),
+        F.col("category").cast("string").alias("category"),
+        F.col("amount").cast("double").alias("amount"),
+        F.when(
+            F.col("list_price").isNull() | (F.col("list_price") == 0), F.lit(None).cast("double")
+        ).otherwise(
+            F.round(1 - F.col("amount") / (F.col("list_price") * F.col("qty")), 4)
+        ).cast("double").alias("discount"),
+    )
+)
 review.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.high_risk_review")
 
 # COMMAND ----------
 
-daily_high = []
-for d in [r["order_date"] for r in clean.select("order_date").distinct().orderBy("order_date").collect()]:
-    n = clean.filter((F.col("order_date") == d) & (F.col("amount") > 800) & (F.col("qty") > 15)).count()
-    daily_high.append((d, n))
-
-daily_high_df = spark.createDataFrame(daily_high, "order_date date, high_risk_orders long")
+# Arvix: Replace per-date count() loop with one aggregation
+# (null order_date keeps a 0 count, as the former equality filter never matched it)
+daily_high_df = (
+    clean.groupBy("order_date")
+    .agg(
+        F.sum(
+            F.when(
+                F.col("order_date").isNotNull() & (F.col("amount") > 800) & (F.col("qty") > 15), F.lit(1)
+            ).otherwise(F.lit(0))
+        ).cast("long").alias("high_risk_orders")
+    )
+    .select(F.col("order_date").cast("date").alias("order_date"), "high_risk_orders")
+)
 daily_high_df.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{T}.daily_high_risk")
 
 # COMMAND ----------
 
-pdf = scored.filter(F.col("risk_band") != "LOW").limit(100000).toPandas()
-
-band_totals = {}
-for _, r in pdf.iterrows():
-    key = (r["country"], r["risk_band"])
-    band_totals[key] = band_totals.get(key, 0.0) + r["amount"]
+# Arvix: Aggregate in Spark instead of toPandas() + iterrows()
+band_totals = {
+    (r["country"], r["risk_band"]): r["amount"]
+    for r in (
+        scored.filter(F.col("risk_band") != "LOW").limit(100000)
+        .groupBy("country", "risk_band")
+        .agg(F.sum("amount").alias("amount"))
+        .collect()
+    )
+}
 
 print(len(band_totals), "country/band totals")
