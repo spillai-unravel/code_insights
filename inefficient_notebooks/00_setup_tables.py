@@ -1,8 +1,9 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # Setup: source tables
-# MAGIC Creates the source tables that `01_orders_pipeline` and `02_store_sales_sql` read, in `<catalog>.<schema>`.
-# MAGIC Run once (or again to rebuild them), before the two notebooks.
+# MAGIC Creates the source tables that `01_orders_pipeline`, `02_store_sales_sql`, `03_store_product_report` and
+# MAGIC `04_regional_sales_rollup` read, in `<catalog>.<schema>`.
+# MAGIC Run once (or again to rebuild them), before the other notebooks.
 
 # COMMAND ----------
 
