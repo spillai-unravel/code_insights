@@ -15,8 +15,8 @@ if not CATALOG or not SCHEMA:
 
 spark.sql(f"USE CATALOG `{CATALOG}`")
 spark.sql(f"USE SCHEMA `{SCHEMA}`")
-spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")
-spark.conf.set("spark.databricks.adaptive.autoBroadcastJoinThreshold", "-1")
+# Arvix: Broadcast joins disabled for the whole session
+# (autoBroadcastJoinThreshold overrides removed so small dimension tables are broadcast)
 
 # COMMAND ----------
 
