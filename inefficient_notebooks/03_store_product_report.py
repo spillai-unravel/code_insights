@@ -15,8 +15,8 @@ if not CATALOG or not SCHEMA:
 
 spark.sql(f"USE CATALOG `{CATALOG}`")
 spark.sql(f"USE SCHEMA `{SCHEMA}`")
-spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")
-spark.conf.set("spark.databricks.adaptive.autoBroadcastJoinThreshold", "-1")
+# Arvix: Broadcast joins disabled for the whole session
+# (removed the settings that forced autoBroadcastJoinThreshold = -1; small dimension tables can now be broadcast)
 
 # COMMAND ----------
 
@@ -33,15 +33,19 @@ spark.conf.set("spark.databricks.adaptive.autoBroadcastJoinThreshold", "-1")
 
 # COMMAND ----------
 
+# Arvix: Sales joined to the materialized store x product grid
+# store_product_grid is stores CROSS JOIN products, so joining sales to stores and products
+# directly gives the same rows without shuffling the 1M-row grid.
 store_category_revenue = spark.sql("""
-    SELECT g.region, g.store_name, g.category,
+    SELECT st.region, st.store_name, p.category,
            sum(s.amount * s.qty) AS revenue,
            count(*) AS sales
-    FROM store_product_grid g
-    JOIN sales s
-      ON g.store_id = s.store_id
-     AND g.product_id = s.product_id
-    GROUP BY g.region, g.store_name, g.category
+    FROM sales s
+    JOIN stores st
+      ON st.store_id = s.store_id
+    JOIN products p
+      ON p.product_id = s.product_id
+    GROUP BY st.region, st.store_name, p.category
 """)
 store_category_revenue.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable("store_category_revenue")
 
@@ -57,10 +61,11 @@ segment_revenue = spark.sql("""
            sum(o.amount * o.qty) AS revenue,
            count(*) AS orders
     FROM orders o
+    -- Arvix: Join keys wrapped in string functions
     JOIN customers c
-      ON trim(cast(o.customer_id AS STRING)) = trim(cast(c.customer_id AS STRING))
+      ON o.customer_id = c.customer_id
     JOIN products p
-      ON upper(concat('P-', cast(o.product_id AS STRING))) = upper(concat('P-', cast(p.product_id AS STRING)))
+      ON o.product_id = p.product_id
     WHERE o.status <> 'CANCELLED'
     GROUP BY c.segment, c.region, p.category
 """)
@@ -80,5 +85,6 @@ segment_revenue.write.mode("overwrite").option("overwriteSchema", "true").saveAs
 # MAGIC        count(*) AS sales
 # MAGIC FROM sales s
 # MAGIC JOIN calendar c
-# MAGIC   ON date_format(s.sale_date, 'yyyy-MM-dd') = cast(c.cal_date AS STRING)
+# MAGIC -- Arvix: Date join done on formatted strings
+# MAGIC   ON s.sale_date = c.cal_date
 # MAGIC GROUP BY c.fiscal_week, c.cal_date, c.is_holiday, s.channel
