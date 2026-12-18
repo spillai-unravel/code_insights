@@ -18,39 +18,31 @@
 # MAGIC     LATERAL VIEW explode(sequence(sale_date, date_add(sale_date, 6))) w AS window_end
 # MAGIC     GROUP BY store_id, channel, window_end
 # MAGIC )
+# MAGIC -- Arvix: Rolling-window CTE recomputed five times
+# MAGIC -- One pass over store_rolling_7d with conditional aggregates; the HAVING keeps the inner-join
+# MAGIC -- semantics of the former five subqueries (a store needs rows in every slice).
+# MAGIC , store_kpi_agg AS (
+# MAGIC     SELECT store_id,
+# MAGIC            max(CASE WHEN channel = 'online' THEN revenue END) AS best_online_7d_revenue,
+# MAGIC            avg(CASE WHEN channel = 'online' THEN customers END) AS avg_online_7d_customers,
+# MAGIC            max(CASE WHEN channel = 'in_store' THEN revenue END) AS best_in_store_7d_revenue,
+# MAGIC            avg(CASE WHEN channel = 'in_store' THEN customers END) AS avg_in_store_7d_customers,
+# MAGIC            avg(CASE WHEN window_end < date'2026-07-01' THEN revenue END) AS avg_7d_revenue_h1,
+# MAGIC            avg(CASE WHEN window_end >= date'2026-07-01' THEN revenue END) AS avg_7d_revenue_h2,
+# MAGIC            sum(CASE WHEN window_end = date'2026-12-31' THEN revenue END) AS last_7d_revenue,
+# MAGIC            sum(CASE WHEN window_end = date'2026-12-31' THEN customers END) AS last_7d_customers
+# MAGIC     FROM store_rolling_7d
+# MAGIC     GROUP BY store_id
+# MAGIC     HAVING count_if(channel = 'online') > 0
+# MAGIC        AND count_if(channel = 'in_store') > 0
+# MAGIC        AND count_if(window_end < date'2026-07-01') > 0
+# MAGIC        AND count_if(window_end >= date'2026-07-01') > 0
+# MAGIC        AND count_if(window_end = date'2026-12-31') > 0
+# MAGIC )
 # MAGIC SELECT st.store_id, st.store_name, st.region,
-# MAGIC        o.best_online_7d_revenue, o.avg_online_7d_customers,
-# MAGIC        i.best_in_store_7d_revenue, i.avg_in_store_7d_customers,
-# MAGIC        h1.avg_7d_revenue_h1, h2.avg_7d_revenue_h2,
-# MAGIC        l.last_7d_revenue, l.last_7d_customers
+# MAGIC        k.best_online_7d_revenue, k.avg_online_7d_customers,
+# MAGIC        k.best_in_store_7d_revenue, k.avg_in_store_7d_customers,
+# MAGIC        k.avg_7d_revenue_h1, k.avg_7d_revenue_h2,
+# MAGIC        k.last_7d_revenue, k.last_7d_customers
 # MAGIC FROM stores st
-# MAGIC JOIN (
-# MAGIC     SELECT store_id, max(revenue) AS best_online_7d_revenue, avg(customers) AS avg_online_7d_customers
-# MAGIC     FROM store_rolling_7d
-# MAGIC     WHERE channel = 'online'
-# MAGIC     GROUP BY store_id
-# MAGIC ) o ON st.store_id = o.store_id
-# MAGIC JOIN (
-# MAGIC     SELECT store_id, max(revenue) AS best_in_store_7d_revenue, avg(customers) AS avg_in_store_7d_customers
-# MAGIC     FROM store_rolling_7d
-# MAGIC     WHERE channel = 'in_store'
-# MAGIC     GROUP BY store_id
-# MAGIC ) i ON st.store_id = i.store_id
-# MAGIC JOIN (
-# MAGIC     SELECT store_id, avg(revenue) AS avg_7d_revenue_h1
-# MAGIC     FROM store_rolling_7d
-# MAGIC     WHERE window_end < date'2026-07-01'
-# MAGIC     GROUP BY store_id
-# MAGIC ) h1 ON st.store_id = h1.store_id
-# MAGIC JOIN (
-# MAGIC     SELECT store_id, avg(revenue) AS avg_7d_revenue_h2
-# MAGIC     FROM store_rolling_7d
-# MAGIC     WHERE window_end >= date'2026-07-01'
-# MAGIC     GROUP BY store_id
-# MAGIC ) h2 ON st.store_id = h2.store_id
-# MAGIC JOIN (
-# MAGIC     SELECT store_id, sum(revenue) AS last_7d_revenue, sum(customers) AS last_7d_customers
-# MAGIC     FROM store_rolling_7d
-# MAGIC     WHERE window_end = date'2026-12-31'
-# MAGIC     GROUP BY store_id
-# MAGIC ) l ON st.store_id = l.store_id
+# MAGIC JOIN store_kpi_agg k ON st.store_id = k.store_id

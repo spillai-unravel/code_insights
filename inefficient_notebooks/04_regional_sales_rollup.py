@@ -64,5 +64,7 @@ regional_daily.write.mode("overwrite").option("overwriteSchema", "true").saveAsT
 
 # COMMAND ----------
 
-display(spark.table("store_kpis").orderBy("last_7d_revenue", ascending=False).limit(20))
+# Arvix: Interactive display() left in the scheduled job
+# Preview of the top stores removed from the job run; uncomment for interactive use.
+# display(spark.table("store_kpis").orderBy("last_7d_revenue", ascending=False).limit(20))
 
