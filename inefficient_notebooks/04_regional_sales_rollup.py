@@ -24,14 +24,13 @@ spark.sql(f"USE SCHEMA `{SCHEMA}`")
 # COMMAND ----------
 
 # MAGIC %sql
+# MAGIC -- Arvix: Single scan of sales instead of a two-branch UNION
 # MAGIC CREATE OR REPLACE TABLE sales_by_channel_group AS
-# MAGIC SELECT 'digital' AS channel_group, id AS sale_id, store_id, product_id, sale_date, amount, qty
+# MAGIC SELECT DISTINCT
+# MAGIC        CASE WHEN channel = 'online' THEN 'digital' ELSE 'physical' END AS channel_group,
+# MAGIC        id AS sale_id, store_id, product_id, sale_date, amount, qty
 # MAGIC FROM sales
-# MAGIC WHERE channel = 'online'
-# MAGIC UNION
-# MAGIC SELECT 'physical' AS channel_group, id AS sale_id, store_id, product_id, sale_date, amount, qty
-# MAGIC FROM sales
-# MAGIC WHERE channel = 'in_store'
+# MAGIC WHERE channel IN ('online', 'in_store')
 
 # COMMAND ----------
 
@@ -64,5 +63,7 @@ regional_daily.write.mode("overwrite").option("overwriteSchema", "true").saveAsT
 
 # COMMAND ----------
 
-display(spark.table("store_kpis").orderBy("last_7d_revenue", ascending=False).limit(20))
+# Arvix: Interactive display() left in the scheduled job
+# display(spark.table("store_kpis").orderBy("last_7d_revenue", ascending=False).limit(20))
+pass
 
